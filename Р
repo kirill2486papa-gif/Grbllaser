@@ -1,0 +1,56 @@
+name: Build OS
+
+on:
+  workflow_dispatch:      # кнопка запуска вручную
+  push:
+    branches: [ main ]    # и автоматом при каждом изменении
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # На раннере мало места (~14 ГБ), Buildroot нужно больше — чистим диск
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache
+          sudo docker image prune -af || true
+          df -h /
+
+      - name: Install deps
+        run: sudo apt-get update && sudo apt-get install -y \
+          build-essential git wget cpio unzip rsync bc \
+          libncurses-dev libssl-dev file
+
+      - name: Get Buildroot
+        run: |
+          wget https://buildroot.org/downloads/buildroot-2024.02.3.tar.gz
+          tar xzf buildroot-2024.02.3.tar.gz
+          mv buildroot-2024.02.3 buildroot
+
+      # Конфиг берём из репозитория — так он под контролем версий
+      - name: Configure
+        run: make -C buildroot BR2_DEFCONFIG=../cnc_defconfig defconfig
+
+      # Кэшируем скачанные исходники — повторные сборки заметно быстрее
+      - name: Cache downloads
+        uses: actions/cache@v4
+        with:
+          path: br-dl
+          key: buildroot-dl-v1
+
+      - name: Build
+        run: make -C buildroot -j$(nproc) BR2_DL_DIR=../br-dl
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: os-image
+          path: buildroot/output/images/
+
+      - name: Publish to Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          files: buildroot/output/images/rootfs.iso9660
+.github/workflows/build.yml
